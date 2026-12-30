@@ -50,6 +50,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
   <p>카메라로 손가락을 보고, 기본 자리 8개 키(ㅁㄴㅇㄹ ㅓㅏㅣ;)를 맞는 손가락으로 치는지 확인합니다. <b>키보드는 연결하지 않아도 됩니다.</b></p>
   <ol>
     <li>휴대폰을 <b>가로로 눕혀</b> 움직이지 않게 거치하고, 키보드 전체와 두 손이 비스듬히 위에서 보이게 합니다.</li>
+    <li>휴대폰 화면의 파란 점 4개를 끌어 키보드 위치를 맞춥니다.</li>
     <li>밝은 곳에서, 화면에 나온 글자를 <b>하나씩 천천히</b> 칩니다.</li>
   </ol>
   <label><input type="checkbox" id="useSound" checked>타건 소리로 친 순간 잡기 (조용한 곳에서 권장)</label>
@@ -131,7 +132,7 @@ function fit() {
 new ResizeObserver(fit).observe($('stage'));
 video.addEventListener('resize', () => { // 휴대폰을 돌리면 화면 비율이 바뀌므로 위치부터 다시
   if (video.videoWidth === W && video.videoHeight === H) return;
-  setSize(); if (step !== 'start') { $('end').hidden = true; toPlace(false); }
+  setSize(); if (step !== 'start') { $('end').hidden = true; toPlace(true); }
 });
 
 /* ---------- 단계 ---------- */
@@ -142,14 +143,14 @@ function show(next, msg, btn) {
 function toPlace(restore) {
   board = cal = null; points = [];
   if (restore) try { const s = JSON.parse(localStorage.getItem(STORE)); if (s?.w === W && s.h === H && s.p.length === 4) points = s.p; } catch (e) {}
+  if (points.length !== 4) points = [[.24, .36], [.76, .36], [.8, .62], [.2, .62]].map(p => [p[0] * W, p[1] * H]);
   if (SIM) points = [[330, 230], [950, 230], [1040, 390], [300, 390]];
   placeMsg();
 }
 function placeMsg() {
-  board = points.length === 4 ? makeBoard(points) : null;
-  if (points.length < 4) show('place', `키보드에서 손을 치우고, 화면 속 ${label(ANCHORS[points.length])} 키의 한가운데를 터치하세요. (${points.length + 1}/4)`);
-  else if (!board) show('place', '점 순서가 맞지 않아요. 점을 끌어 옮기거나 다시 찍어 주세요.');
-  else show('place', '노란 글자가 실제 키 위에 겹치는지 보고, 어긋나면 점을 끌어 맞추세요.', '맞아요, 다음');
+  board = makeBoard(points);
+  if (board) show('place', '휴대폰 화면의 파란 점 4개를 손가락으로 끌어, 영상 속 키보드의 같은 글자 키 위에 올려 주세요. 노란 글자가 키와 겹치면 됩니다.', '맞췄어요, 다음');
+  else show('place', '파란 점의 자리가 서로 엇갈렸어요. ㅂ은 왼쪽 위, ㅔ는 오른쪽 위, ㅋ은 왼쪽 아래, /는 오른쪽 아래로 옮겨 주세요.');
 }
 function toRest() {
   try { localStorage.setItem(STORE, JSON.stringify({ w: W, h: H, p: points })); } catch (e) {}
@@ -182,16 +183,28 @@ $('home').onclick = () => { video.srcObject?.getTracks().forEach(t => t.stop());
 
 /* ---------- 네 점 맞추기 ---------- */
 const where = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+// 가장 가까운 점을 잡는다. 점은 손가락이 움직인 만큼만 따라오므로 손가락에 키가 가려지지 않는다. 끌지 않고 톡 치면 그 자리로 옮긴다.
+let from, base, moved, touches = 0;
 canvas.onpointerdown = e => {
-  if (step !== 'place') return;
-  const p = where(e), reach = 32 * W / canvas.getBoundingClientRect().width;
-  drag = points.map((q, i) => [Math.hypot(q[0] - p[0], q[1] - p[1]), i]).filter(d => d[0] < reach).sort((a, b) => a[0] - b[0])[0]?.[1] ?? -1;
-  if (drag < 0 && points.length < 4) { points.push(p); drag = points.length - 1; }
-  if (drag >= 0) canvas.setPointerCapture(e.pointerId);
-  placeMsg();
+  touches++;
+  if (step !== 'place' || drag >= 0) return;
+  from = where(e); moved = false;
+  drag = points.map((q, i) => [Math.hypot(q[0] - from[0], q[1] - from[1]), i]).sort((a, b) => a[0] - b[0])[0][1];
+  base = points[drag];
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
 };
-canvas.onpointermove = e => { if (drag >= 0 && step === 'place') { points[drag] = where(e); placeMsg(); } };
-canvas.onpointerup = canvas.onpointercancel = () => { drag = -1; };
+canvas.onpointermove = e => {
+  if (drag < 0 || step !== 'place') return;
+  const p = where(e), dx = p[0] - from[0], dy = p[1] - from[1];
+  if (!moved && Math.hypot(dx, dy) < 8 * W / canvas.getBoundingClientRect().width) return;
+  moved = true;
+  points[drag] = [Math.min(W, Math.max(0, base[0] + dx)), Math.min(H, Math.max(0, base[1] + dy))]; placeMsg();
+};
+canvas.onpointerup = () => { if (drag >= 0 && !moved && step === 'place') { points[drag] = from; placeMsg(); } drag = -1; };
+canvas.onpointercancel = () => { drag = -1; };
+let fault = '';
+addEventListener('error', e => { fault = '오류: ' + e.message; });
+addEventListener('unhandledrejection', e => { fault = '오류: ' + (e.reason?.message || e.reason); });
 
 /* ---------- 매 화면 ---------- */
 function loop() {
@@ -210,7 +223,7 @@ function loop() {
   if (step === 'rest') rest(now);
   if (step === 'play') play(now);
   paint();
-  $('status').textContent = [SIM && '가짜 손으로 시험 중', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, sound ? '소리+움직임' : '움직임만'].filter(Boolean).join(' · ');
+  $('status').textContent = [SIM && '가짜 손으로 시험 중', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, step === 'place' ? `터치 ${touches}회` : sound ? '소리+움직임' : '움직임만', fault].filter(Boolean).join(' · ');
 }
 function rest() {
   if (!frames.length || frames[frames.length - 1].t - frames[0].t < 2000) return;
@@ -281,7 +294,10 @@ function paint() {
     if (on) { g.beginPath(); g.arc(p[0], p[1], board.pitch * .5, 0, 7); g.strokeStyle = '#ffd34d'; g.lineWidth = 4 * u; g.stroke(); }
     if (step === 'place' || on || HOME.includes(c)) text(label(c), p, Math.max(11 * u, board.pitch * .42), HOME.includes(c) ? '#ffd34d' : '#ffffffb0');
   }
-  if (step === 'place') points.forEach((p, i) => { g.beginPath(); g.arc(p[0], p[1], 16 * u, 0, 7); g.strokeStyle = '#4da3ff'; g.lineWidth = 3 * u; g.stroke(); if (!board) text(label(ANCHORS[i]), p, 14 * u, '#fff'); });
+  if (step === 'place') points.forEach((p, i) => {
+    g.beginPath(); g.arc(p[0], p[1], 17 * u, 0, 7); g.fillStyle = i === drag ? '#4da3ff33' : '#4da3ff66'; g.fill(); g.strokeStyle = '#4da3ff'; g.lineWidth = 3 * u; g.stroke();
+    text(label(ANCHORS[i]), [p[0], p[1] + (i < 2 ? -30 : 30) * u], 20 * u, '#8cc4ff');
+  });
   else hands.forEach(h => [8, 12, 16, 20].forEach(i => dot(h[i], 5 * u, '#5fe08a')));
 }
 loop();
