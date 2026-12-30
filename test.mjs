@@ -20,6 +20,13 @@ for (let n = 0; n < (+process.argv[2] || 1); n++) for (const [name, pts] of Obje
   [[3, 'KeyD'], [4, 'KeyK'], [2, 'KeyS'], [6, 'KeyK']].forEach(([f, k]) => { if (grade(tap([[f, k]], t += 2000), k) === 'finger') n.finger++; });
   HOME.forEach((k, i) => { if (grade(tap([[i, k]], t += 2000), HOME[(i + 1) % 8]) === 'key') n.key++; });
   assert.deepEqual(n, { ok: 8, finger: 4, key: 8 }, name + fps);
+  // 새끼로 ;을 칠 때 중지가 ㅑ 쪽으로 더 크게 따라 움직여도 틀렸다고 하지 않는다
+  for (const size of [1, 0.6]) { t += 2000; sim.press(7, 'Semicolon', t, size); sim.press(5, 'KeyI', t);
+    const r = judge(run(t - 1200, t + 400, cal.offset), t, cal.threshold); assert(r && grade(r, 'Semicolon') === 'unsure', JSON.stringify(r)); }
+  // 손이 반 칸 가까이 밀려도 바로잡는다
+  sim.slide(0.4, 0.2);
+  HOME.forEach((k, i) => { t += 2000; sim.press(i, k, t); const r = judge(run(t - 1200, t + 400, cal.offset), t, cal.threshold); assert(!r?.sure || grade(r, k) === 'ok', `밀림 ${k} ${JSON.stringify(r)}`); });
+  sim.slide(0, 0);
   // 소리가 영상보다 늦거나 빠르게 잡혀도 판정이 같아야 한다
   for (const lag of [-60, 60, 110]) [[2, 'KeyS'], [6, 'KeyK'], [4, 'KeyJ']].forEach(([f, k]) => {
     t += 2000; sim.press(f, k, t); const r = judge(run(t - 400, t + 400, cal.offset), t + lag, cal.threshold);

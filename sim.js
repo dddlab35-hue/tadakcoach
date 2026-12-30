@@ -4,12 +4,14 @@ const TIP = [20, 16, 12, 8, 8, 12, 16, 20], MCP = [17, 13, 9, 5, 5, 9, 13, 17];
 export function makeSim(board, noise = 0.015) {
   let presses = [];
   const n = () => (Math.random() + Math.random() - 1) * 2 * noise;
+  let slide = [0, 0];
   return {
+    slide(x, y) { slide = [x, y]; },
     press(finger, key, t, size = 1) { presses.push({ finger, key, t, size }); presses = presses.slice(-20); },
     hands(t) {
       const hands = [0, 1].map(() => Array.from({ length: 21 }, () => project(board.toImg, [0, 0])));
       HOME.forEach((c, i) => {
-        const home = KEYS[c], p = [home[0] + 0.2, home[1] - 0.3]; // 손끝 높이 때문에 생기는 치우침
+        const home = KEYS[c], p = [home[0] + 0.2 + slide[0], home[1] - 0.3 + slide[1]]; // 손끝 높이 때문에 생기는 치우침
         for (const s of presses) if (s.finger === i) {
           const u = (t - s.t) / 170; // -1 들기 시작, 0 눌림, 1 제자리
           if (u <= -1 || u >= 1.2) continue;

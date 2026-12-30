@@ -42,7 +42,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
     <div id="msg"></div>
     <div id="play" hidden><div id="target"></div><div><div id="finger"></div><div id="last"></div></div><div id="count"></div></div>
     <div id="zoom" role="group" aria-label="확대 축소"><button id="zoomOut" aria-label="축소">－</button><span id="zoomText" aria-live="polite">1.0배</span><button id="zoomIn" aria-label="확대">＋</button></div>
-    <div class="btns"><button id="next" class="main"></button><button id="redo"></button><button id="flip">카메라 앞뒤 바꾸기</button></div>
+    <div class="btns"><button id="next" class="main"></button><button id="skip">안 넘어가면 누르기</button><button id="redo"></button><button id="flip">카메라 앞뒤 바꾸기</button></div>
   </div>
 </div>
 <input id="keys" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
@@ -236,7 +236,7 @@ video.addEventListener('resize', () => { // 휴대폰을 돌리면 화면 비율
 /* ---------- 단계 ---------- */
 function show(next, msg, btn) {
   step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play'; $('redo').textContent = next === 'auto' ? '점으로 직접 맞추기' : next === 'place' ? '자동으로 맞추기' : '위치 다시 맞추기';
-  $('flip').hidden = next !== 'auto' && next !== 'flip'; $('next').hidden = !btn; $('next').textContent = btn || '';
+  $('zoom').hidden = next === 'play'; $('skip').hidden = next !== 'play' || connected; $('flip').hidden = next !== 'auto' && next !== 'flip'; $('next').hidden = !btn; $('next').textContent = btn || '';
 }
 // 평소 흐름: 기본 자리에 두 손을 올리면 손끝으로 키보드 위치를 스스로 잡는다
 let raw = [];
@@ -288,7 +288,8 @@ function prompt() {
   if (SIM) setTimeout(() => {
     if (step !== 'play') return;
     const r = Math.random(), j = i % 4 === 3 ? i - 1 : i + 1, now = performance.now() + 200;
-    if (r < .75) sim.press(i, k, now); else if (r < .9) sim.press(j, HOME[j], now); else sim.press(j, k, now);
+    if (r < .15) { sim.press(i, k, now); sim.press(j, HOME[j], now); } // 두 손가락이 같이 움직인 경우
+    else if (r < .75) sim.press(i, k, now); else if (r < .9) sim.press(j, HOME[j], now); else sim.press(j, k, now);
     if (sound) { // 가짜 타건 소리
       const b = audio.createBuffer(1, audio.sampleRate * .02, audio.sampleRate), d = b.getChannelData(0), s = audio.createBufferSource();
       for (let i = 0; i < d.length; i++) d[i] = (Math.random() - .5) * .3;
@@ -299,6 +300,10 @@ function prompt() {
 }
 $('next').onclick = () => { if (step === 'place' && board && !switching) toRest(); };
 $('redo').onclick = () => step === 'auto' ? toPlace(true) : toAuto();
+$('skip').onclick = () => {
+  const target = drill[at]; results.push({ target, kind: 'unsure' }); lastTap = performance.now(); pendingTap = null;
+  tell(`방금 ${label(target)}: 확인 불가 (친 것을 못 봄)`, 'dim'); advance();
+};
 $('flip').onclick = async () => {
   if (SIM || switching || hwBusy) return;
   $('flip').disabled = true; step = 'flip'; $('msg').hidden = false; $('msg').textContent = '카메라를 바꾸는 중…';
@@ -387,14 +392,14 @@ function listen(now) {
 function play(now) {
   if (!sound && pendingTap === null) pendingTap = motionTap(frames, now, lastTap, cal.threshold);
   if (pendingTap === null || now < pendingTap + T.after + 40) return;
-  const r = judge(frames, pendingTap, cal.threshold, sound ? undefined : lastTap + SETTLE);
-  if (r) lastTap = pendingTap;
-  pendingTap = null;
-  if (!r) return; // 소리는 났지만 손가락이 안 움직였으면 무시
+  let r = judge(frames, pendingTap, cal.threshold, sound ? undefined : lastTap + SETTLE);
+  lastTap = pendingTap; pendingTap = null;
+  // 소리는 났는데 움직임이 안 보이면 멈춰 있지 말고 확인 불가로 넘어간다
+  if (!r) { if (!sound) return; r = { t: lastTap, sure: false, why: '움직임이 안 보임' }; }
   if (connected) { events.push(r); tell(r.sure ? `카메라가 본 키: ${label(r.key)} (${FINGERS[r.finger]})` : `확인 불가: ${r.why}`, 'dim'); return; }
   const target = drill[at], kind = grade(r, target);
   results.push({ target, kind, r });
-  tell({ ok: '좋아요', unsure: `확인 불가: ${r.why}`, finger: `손가락이 달라요: ${FINGERS[r.finger]}`, key: `${label(r.key)} 쪽을 친 것 같아요` }[kind], { ok: 'ok', unsure: 'dim' }[kind] || 'bad');
+  tell(`방금 ${label(target)}: ` + { ok: '좋아요', unsure: `확인 불가 (${r.why || '다른 손가락이 더 크게 움직여 보임'})`, finger: `손가락이 달라요: ${FINGERS[r.finger]}`, key: r.sure && `${label(r.key)} 쪽을 친 것 같아요` }[kind], { ok: 'ok', unsure: 'dim' }[kind] || 'bad');
   advance();
 }
 function tell(s, c) { $('last').textContent = s; $('last').className = c; }

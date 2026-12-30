@@ -150,7 +150,7 @@ export function judge(frames, t, threshold, since) {
   const order = score.map((s, i) => i).sort((a, b) => score[b] - score[a]);
   const finger = order[0];
   if (score[finger] < threshold[finger]) return null;
-  if (score[finger] < score[order[1]] * T.ratio) return { t, sure: false, why: '여러 손가락이 함께 움직임' };
+  if (score[finger] < score[order[1]] * T.ratio) return { t, sure: false, why: '여러 손가락이 함께 움직임', moved: score.map((s, i) => s / threshold[i]) };
   let near = win.filter(f => Math.abs(f.t - t) <= 70 && f.tips[finger]);
   if (!near.length) near = win.filter(f => f.tips[finger]).slice(-2);
   { // 소리와 영상은 시간이 조금 어긋날 수 있다. 옆 키까지 뻗었다가 돌아왔으면 가장 멀리 간 곳이 친 자리. 제자리에서 들어 올린 것과는 거리로 구분한다.
@@ -159,9 +159,15 @@ export function judge(frames, t, threshold, since) {
     if (max > 0.65) near = seenTips.filter(f => far(f) >= max * 0.85);
   }
   const p = [median(near.map(f => f.tips[finger][0])), median(near.map(f => f.tips[finger][1]))];
+  // 연습하다 보면 손이 조금씩 밀린다. 치기 직전 쉬던 자리를 제자리로 보고 그만큼 바로잡는다.
+  const before = frames.filter(f => f.t >= t - 1100 && f.t <= t - 480 && f.tips[finger]);
+  if (before.length >= 5) {
+    const home = KEYS[HOME[finger]], d = [0, 1].map(a => median(before.map(f => f.tips[finger][a])) - home[a]);
+    if (Math.hypot(...d) < 0.6) { p[0] -= d[0]; p[1] -= d[1]; }
+  }
   const d = Object.entries(KEYS).map(([c, k]) => [Math.hypot(k[0] - p[0], k[1] - p[1]), c]).sort((a, b) => a[0] - b[0]);
   if (d[0][0] > T.reach || d[1][0] - d[0][0] < T.margin) return { t, sure: false, why: '키 경계에 걸침' };
-  return { t, sure: true, finger, key: d[0][1] };
+  return { t, sure: true, finger, key: d[0][1], moved: score.map((s, i) => s / threshold[i]) };
 }
 
 // 소리 없이 움직임만으로 타건 순간을 찾는다: 크게 움직인 뒤 멈추면 타건.
@@ -182,8 +188,14 @@ export function motionTap(frames, now, last, threshold) {
 
 export function grade(r, target) {
   if (!r.sure) return 'unsure';
-  if (r.key !== target) return 'key';
-  return HOME[r.finger] === target ? 'ok' : 'finger';
+  const want = HOME.indexOf(target);
+  if (r.key === target && r.finger === want) return 'ok';
+  // 틀렸다고 말하기 전에 한 번 더 의심한다. 쳐야 할 손가락도 뚜렷이 움직였으면 다른 손가락은 따라 움직인 것일 수 있고,
+  // 기본 자리 연습에서 엉뚱한 줄의 먼 키를 쳤다는 판정은 대개 손이 흔들린 것이다. 맞았다고 올려 주지는 않는다.
+  if (r.finger !== want && r.moved?.[want] >= 1 && r.moved[want] >= r.moved[r.finger] * 0.4) return 'unsure';
+  const [a, b] = [KEYS[r.key], KEYS[target]];
+  if (!HOME.includes(r.key) && Math.hypot(a[0] - b[0], a[1] - b[1]) > 1.3) return 'unsure';
+  return r.key === target ? 'finger' : 'key';
 }
 
 // 실제 키보드 입력과 카메라 판정을 시간으로 짝지어 비교한다.
