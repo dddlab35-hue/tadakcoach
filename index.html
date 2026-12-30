@@ -42,7 +42,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
     <div id="msg"></div>
     <div id="play" hidden><div id="target"></div><div><div id="finger"></div><div id="last"></div></div><div id="count"></div></div>
     <div id="zoom" role="group" aria-label="확대 축소"><button id="zoomOut" aria-label="축소">－</button><span id="zoomText" aria-live="polite">1.0배</span><button id="zoomIn" aria-label="확대">＋</button></div>
-    <div class="btns"><button id="next" class="main"></button><button id="redo"></button></div>
+    <div class="btns"><button id="next" class="main"></button><button id="redo"></button><button id="flip">카메라 앞뒤 바꾸기</button></div>
   </div>
 </div>
 <input id="keys" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
@@ -115,12 +115,16 @@ $('go').onclick = async () => {
 };
 async function openCamera() {
   video.srcObject?.getTracks().forEach(t => t.stop());
-  const v = { facingMode: front ? 'user' : 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
-  let stream;
-  if (sound) try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-  } catch (e) { sound = false; } // 마이크가 안 되면 움직임만으로 진행
-  stream ||= await navigator.mediaDevices.getUserMedia({ video: v });
+  const side = front ? 'user' : 'environment', size = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
+  const mic = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+  const ask = async v => { // 마이크가 안 되면 움직임만으로 진행
+    if (sound) try { return await navigator.mediaDevices.getUserMedia({ video: v, audio: mic }); } catch (e) { if (e.name === 'OverconstrainedError') throw e; sound = false; }
+    return navigator.mediaDevices.getUserMedia({ video: v });
+  };
+  // 원하는 쪽 카메라를 꼭 집어 요청하고, 그런 카메라가 없는 기기(PC 등)에서만 아무 카메라나 쓴다
+  const stream = await ask({ facingMode: { exact: side }, ...size }).catch(e => { if (e.name !== 'OverconstrainedError') throw e; return ask({ facingMode: side, ...size }); });
+  const real = stream.getVideoTracks()[0].getSettings().facingMode;
+  if (real === 'user' || real === 'environment') pickCamera(real === 'user'); // 실제로 켜진 쪽에 화면 방향을 맞춘다
   video.srcObject = stream; await video.play();
   await findWide();
   if (sound) hookAudio(stream);
@@ -226,13 +230,13 @@ function fit() {
 new ResizeObserver(fit).observe($('stage'));
 video.addEventListener('resize', () => { // 휴대폰을 돌리면 화면 비율이 바뀌므로 위치부터 다시
   if (video.videoWidth === W && video.videoHeight === H) return;
-  setSize(); if (step !== 'start') { $('end').hidden = true; toAuto(); }
+  setSize(); if (step !== 'start' && step !== 'flip') { $('end').hidden = true; toAuto(); }
 });
 
 /* ---------- 단계 ---------- */
 function show(next, msg, btn) {
   step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play'; $('redo').textContent = next === 'auto' ? '점으로 직접 맞추기' : next === 'place' ? '자동으로 맞추기' : '위치 다시 맞추기';
-  $('next').hidden = !btn; $('next').textContent = btn || '';
+  $('flip').hidden = next !== 'auto' && next !== 'flip'; $('next').hidden = !btn; $('next').textContent = btn || '';
 }
 // 평소 흐름: 기본 자리에 두 손을 올리면 손끝으로 키보드 위치를 스스로 잡는다
 let raw = [];
@@ -295,6 +299,14 @@ function prompt() {
 }
 $('next').onclick = () => { if (step === 'place' && board && !switching) toRest(); };
 $('redo').onclick = () => step === 'auto' ? toPlace(true) : toAuto();
+$('flip').onclick = async () => {
+  if (SIM || switching || hwBusy) return;
+  $('flip').disabled = true; step = 'flip'; $('msg').hidden = false; $('msg').textContent = '카메라를 바꾸는 중…';
+  pickCamera(!front);
+  try { await openCamera(); setSize(); zoom = 1; loadZoom(); toAuto(); }
+  catch (e) { console.warn(e); show('flip', '카메라를 켜지 못했어요. 새로고침해 주세요.'); }
+  $('flip').disabled = false;
+};
 $('again').onclick = () => { $('end').hidden = true; toRest(); };
 $('home').onclick = () => { video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; step = 'start'; $('end').hidden = true; $('start').hidden = false; };
 
@@ -307,7 +319,7 @@ const fingers = new Map(), gap = () => { const [a, b] = [...fingers.values()]; r
 stage.onpointerdown = e => {
   touches++; fingers.set(e.pointerId, [e.clientX, e.clientY]);
   try { stage.setPointerCapture(e.pointerId); } catch (err) {}
-  if (step === 'start' || step === 'end') return;
+  if (step === 'start' || step === 'end' || step === 'flip') return;
   if (fingers.size === 2) {
     if (drag >= 0) points = base; // 첫 손가락이 살짝 끈 것은 되돌린다
     drag = -1; readjust(); pinch = [gap(), zoom]; if (step === 'place') placeMsg(); return;
@@ -339,7 +351,7 @@ addEventListener('unhandledrejection', e => { fault = '오류: ' + (e.reason?.me
 /* ---------- 매 화면 ---------- */
 function loop() {
   requestAnimationFrame(loop);
-  if (step === 'start' || step === 'end') return;
+  if (step === 'start' || step === 'end' || step === 'flip') return;
   let now = performance.now();
   if (sound) listen(now);
   if (SIM ? sim : landmarker && video.readyState >= 2 && video.currentTime !== seenTime) {
@@ -356,7 +368,7 @@ function loop() {
   if (step === 'rest') rest(now);
   if (step === 'play') play(now);
   paint();
-  $('status').textContent = [SIM && '가짜 손으로 시험 중', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, step === 'place' ? `터치 ${touches}회` : sound ? '소리+움직임' : '움직임만', !SIM && (hw ? `카메라 줌 ${(lens * hw.now).toFixed(1)}` : '카메라 줌 없음'), fault].filter(Boolean).join(' · ');
+  $('status').textContent = [SIM ? '가짜 손으로 시험 중' : front ? '앞면' : '뒷면', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, step === 'place' ? `터치 ${touches}회` : sound ? '소리+움직임' : '움직임만', !SIM && (hw ? `카메라 줌 ${(lens * hw.now).toFixed(1)}` : '카메라 줌 없음'), fault].filter(Boolean).join(' · ');
 }
 function rest() {
   if (!frames.length || frames[frames.length - 1].t - frames[0].t < 2000) return;
