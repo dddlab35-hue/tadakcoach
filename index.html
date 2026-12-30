@@ -11,7 +11,7 @@
 html, body { height: 100%; background: #101418; color: #f2f4f6; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; overflow: hidden; }
 #app { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 #stage { flex: 1; min-height: 0; min-width: 0; position: relative; background: #000; }
-#box { position: absolute; }
+#box { position: absolute; overflow: hidden; }
 #cam, #draw { position: absolute; inset: 0; width: 100%; height: 100%; }
 #draw { touch-action: none; }
 #status { position: absolute; left: 8px; top: 8px; font-size: 12px; background: #000a; padding: 3px 8px; border-radius: 6px; color: #c8d0d8; pointer-events: none; }
@@ -24,7 +24,7 @@ html, body { height: 100%; background: #101418; color: #f2f4f6; font-family: -ap
 .ok { color: #6fdc8c; } .bad { color: #ff9d7a; } .dim { color: #a9b4bf; }
 .btns { display: flex; gap: 8px; flex-wrap: wrap; }
 button { font: inherit; font-size: 16px; color: #fff; background: #2b343d; border: 0; border-radius: 10px; padding: 12px 16px; min-height: 46px; }
-button.main, button[aria-pressed=true] { background: #2468d8; } #cam.turn { transform: rotate(180deg); } button:disabled { opacity: .4; }
+button.main, button[aria-pressed=true] { background: #2468d8; } #zoom { display: flex; align-items: center; gap: 8px; } #zoom button { min-width: 52px; font-size: 22px; padding: 6px; } #zoomText { min-width: 56px; text-align: center; font-size: 17px; } button:disabled { opacity: .4; }
 label { display: flex; gap: 10px; align-items: center; font-size: 16px; padding: 6px 0; } input[type=checkbox] { width: 22px; height: 22px; flex: none; }
 .page { position: fixed; inset: 0; background: #101418; overflow: auto; padding: calc(24px + env(safe-area-inset-top)) 20px 32px; z-index: 5; }
 .page > div { max-width: 560px; margin: auto; display: flex; flex-direction: column; gap: 14px; line-height: 1.55; }
@@ -41,6 +41,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
   <div id="panel">
     <div id="msg"></div>
     <div id="play" hidden><div id="target"></div><div><div id="finger"></div><div id="last"></div></div><div id="count"></div></div>
+    <div id="zoom" role="group" aria-label="확대 축소"><button id="zoomOut" aria-label="축소">－</button><span id="zoomText" aria-live="polite">1.0배</span><button id="zoomIn" aria-label="확대">＋</button></div>
     <div class="btns"><button id="next" class="main"></button><button id="redo">키보드 위치 다시</button></div>
   </div>
 </div>
@@ -49,11 +50,11 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
   <h1>타이핑 자세 코치 <span class="dim">시험판</span></h1>
   <p>카메라로 손가락을 보고, 기본 자리 8개 키(ㅁㄴㅇㄹ ㅓㅏㅣ;)를 맞는 손가락으로 치는지 확인합니다. <b>키보드는 연결하지 않아도 됩니다.</b></p>
   <div class="btns" role="group" aria-label="카메라 위치">
-    <button id="camFront">맞은편에 세우기 (추천)</button><button id="camBack">위에서 내려다보기</button>
+    <button id="camBack">위에서 내려다보기 (추천)</button><button id="camFront">맞은편에 세우기</button>
   </div>
   <ol>
     <li id="how"></li>
-    <li>휴대폰 화면의 파란 점 4개를 끌어 키보드 위치를 맞춥니다.</li>
+    <li>휴대폰 화면의 두 손가락으로 확대·축소해 키보드를 화면에 채우고, 파란 점 4개를 끌어 위치를 맞춥니다.</li>
     <li>밝은 곳에서, 화면에 나온 글자를 <b>하나씩 천천히</b> 칩니다.</li>
   </ol>
   <label><input type="checkbox" id="useSound" checked>타건 소리로 친 순간 잡기 (조용한 곳에서 권장)</label>
@@ -81,16 +82,16 @@ let audio, analyser, samples, floor = 0.002, sound = false, simMic, connected = 
 
 /* ---------- 카메라 위치 ---------- */
 // 맞은편에서 앞면 카메라로 찍으면 키보드가 거꾸로 보인다. 화면과 손 좌표를 함께 180도 돌려 치는 사람이 보는 방향으로 맞춘다.
-let front = true;
+let front = false;
 function pickCamera(f) {
   front = f;
   $('camFront').setAttribute('aria-pressed', f); $('camBack').setAttribute('aria-pressed', !f);
   $('how').innerHTML = f ? '휴대폰을 <b>가로로 눕혀 키보드 건너편(모니터 쪽)</b>에 화면이 나를 보게 거치하고, 앞면 카메라가 손끝을 내려다보도록 <b>앞으로 숙여</b> 주세요. 키보드 글자판과 두 손이 다 보여야 합니다.'
-    : '휴대폰을 <b>가로로 눕혀 키보드 위 30~40cm</b>에 거치하고, 뒷면 카메라가 키보드를 내려다보게 해 주세요. 키보드 글자판과 두 손이 다 보여야 합니다.';
+    : '휴대폰을 <b>가로로 눕혀 키보드 위 30~40cm</b>에 거치하고, 뒷면 카메라가 키보드를 내려다보게 해 주세요. 화면이 가로로 바뀐 것을 보고 눕히면 됩니다. 키보드 글자판과 두 손이 다 보여야 합니다.';
 }
 $('camFront').onclick = () => pickCamera(true);
 $('camBack').onclick = () => pickCamera(false);
-pickCamera(true);
+pickCamera(false);
 
 /* ---------- 준비 ---------- */
 $('go').onclick = async () => {
@@ -101,7 +102,7 @@ $('go').onclick = async () => {
     if (SIM) { if (sound) hookAudio((simMic = audio.createMediaStreamDestination()).stream); }
     else { await openCamera(); if (!landmarker) await loadHands(); }
     navigator.wakeLock?.request('screen').catch(() => {});
-    $('start').hidden = true; setSize(); toPlace(true);
+    $('start').hidden = true; setSize(); zoom = 1; toPlace(true);
   } catch (e) {
     console.error(e);
     video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null;
@@ -120,13 +121,72 @@ async function openCamera() {
     stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
   } catch (e) { sound = false; } // 마이크가 안 되면 움직임만으로 진행
   stream ||= await navigator.mediaDevices.getUserMedia({ video: v });
-  video.srcObject = stream; video.classList.toggle('turn', front); await video.play();
+  video.srcObject = stream; await video.play();
+  await findWide();
   if (sound) hookAudio(stream);
 }
 function hookAudio(stream) {
   analyser = audio.createAnalyser(); analyser.fftSize = 2048; samples = new Float32Array(2048);
   const high = audio.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 1000;
   audio.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(high).connect(analyser);
+}
+
+/* ---------- 확대·축소 ---------- */
+// zoom은 기본 렌즈를 1배로 본 배율. 1배보다 넓게는 광각 렌즈로 바꾸고(lens = 그 렌즈의 배율), 나머지는 가운데를 잘라 키운다.
+const MAX_ZOOM = 5;
+let zoom = 1, lens = 1, wide = null, switching = false, mainId, placed = false; // placed: 점을 한 번이라도 맞췄는지
+const crop = document.createElement('canvas');
+const digital = () => Math.max(1, zoom / lens);
+async function findWide() {
+  wide = null; lens = 1;
+  if (front) return;
+  const track = video.srcObject.getVideoTracks()[0], z = track.getCapabilities?.().zoom;
+  mainId = track.getSettings().deviceId;
+  if (z && z.min > 0 && z.min < .95) { wide = { base: z.min }; return; }
+  const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+  const d = list.find(d => d.kind === 'videoinput' && d.deviceId !== mainId && /ultra ?wide|초광각|울트라/i.test(d.label) && !/front|전면/i.test(d.label));
+  if (d) wide = { base: .5, id: d.deviceId };
+}
+async function setLens() {
+  const want = zoom < .99 && wide ? wide.base : 1;
+  if (switching || want === lens || step === 'start') return;
+  switching = true;
+  const stream = video.srcObject, old = stream.getVideoTracks()[0];
+  try {
+    if (wide.id) {
+      old.stop(); // 아이폰은 카메라를 한 번에 하나만 쓸 수 있다
+      const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: want === 1 ? mainId : wide.id }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+      video.srcObject = new MediaStream([...s.getVideoTracks(), ...stream.getAudioTracks()]); await video.play();
+    } else await old.applyConstraints({ advanced: [{ zoom: want }] });
+    lens = want;
+  } catch (e) {
+    console.warn(e); const id = wide.id; wide = null; lens = 1; scaleTo(1);
+    if (id) { // 멈춘 기본 카메라를 다시 켠다
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }).catch(() => null);
+      if (s) { video.srcObject = new MediaStream([...s.getVideoTracks(), ...stream.getAudioTracks()]); await video.play(); }
+      else fault = '카메라가 꺼졌어요. 새로고침해 주세요';
+    }
+  }
+  switching = false; view(); setLens(); // 바꾸는 사이 배율이 또 바뀌었을 수 있다
+}
+function view() {
+  video.style.transform = (front ? 'rotate(180deg) ' : '') + `scale(${digital()})`;
+  $('zoomText').textContent = zoom.toFixed(1) + '배';
+  $('zoomOut').disabled = zoom <= (wide ? wide.base : 1) + .01; $('zoomIn').disabled = zoom >= MAX_ZOOM - .01;
+}
+function scaleTo(z) { // 점도 화면과 함께 움직여 맞춰 둔 키를 따라가게 한다
+  const next = Math.min(MAX_ZOOM, Math.max(wide ? wide.base : 1, z)), k = next / zoom;
+  zoom = next; if (placed) points = points.map(p => [W / 2 + (p[0] - W / 2) * k, H / 2 + (p[1] - H / 2) * k]);
+  view(); if (step === 'place') placeMsg();
+}
+$('zoomIn').onclick = () => { scaleTo(zoom * 1.2); setLens(); };
+$('zoomOut').onclick = () => { scaleTo(zoom / 1.2 < 1 && zoom > 1.01 ? 1 : zoom / 1.2); setLens(); };
+function picture() { // 손 인식에는 화면에 보이는 부분만 넘긴다. 손이 크게 잡혀 더 잘 찾는다.
+  const d = digital(); if (d < 1.01) return video;
+  const w = Math.round(W / d), h = Math.round(H / d);
+  if (crop.width !== w || crop.height !== h) { crop.width = w; crop.height = h; }
+  crop.getContext('2d').drawImage(video, (W - w) / 2, (H - h) / 2, w, h, 0, 0, w, h);
+  return crop;
 }
 async function loadHands() {
   const { HandLandmarker, FilesetResolver } = await import(MP + '/vision_bundle.mjs');
@@ -153,15 +213,16 @@ video.addEventListener('resize', () => { // 휴대폰을 돌리면 화면 비율
 
 /* ---------- 단계 ---------- */
 function show(next, msg, btn) {
-  step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play';
+  step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play'; $('zoom').hidden = next !== 'place';
   $('next').hidden = !btn; $('next').textContent = btn || '';
 }
 function toPlace(restore) {
   board = cal = null; points = [];
-  if (restore) try { const s = JSON.parse(localStorage.getItem(STORE + front)); if (s?.w === W && s.h === H && s.p.length === 4) points = s.p; } catch (e) {}
-  if (points.length !== 4) points = (front ? [[.2, .36], [.8, .36], [.76, .6], [.24, .6]] : [[.24, .36], [.76, .36], [.8, .62], [.2, .62]]).map(p => [p[0] * W, p[1] * H]);
+  if (restore) try { const s = JSON.parse(localStorage.getItem(STORE + front)); if (s?.w === W && s.h === H && s.p.length === 4) { points = s.p; zoom = Math.min(MAX_ZOOM, Math.max(wide ? wide.base : 1, s.z || 1)); if (zoom !== (s.z || 1)) points = []; } } catch (e) {}
+  placed = points.length === 4;
+  if (!placed) points = (front ? [[.2, .36], [.8, .36], [.76, .6], [.24, .6]] : [[.24, .36], [.76, .36], [.8, .62], [.2, .62]]).map(p => [p[0] * W, p[1] * H]);
   if (SIM) points = [[330, 230], [950, 230], [1040, 390], [300, 390]];
-  placeMsg();
+  view(); placeMsg(); setLens();
 }
 function placeMsg() {
   board = makeBoard(points);
@@ -169,7 +230,7 @@ function placeMsg() {
   else show('place', '파란 점의 자리가 서로 엇갈렸어요. ㅂ은 왼쪽 위, ㅔ는 오른쪽 위, ㅋ은 왼쪽 아래, /는 오른쪽 아래로 옮겨 주세요.');
 }
 function toRest() {
-  try { localStorage.setItem(STORE + front, JSON.stringify({ w: W, h: H, p: points })); } catch (e) {}
+  try { localStorage.setItem(STORE + front, JSON.stringify({ w: W, h: H, p: points, z: zoom })); } catch (e) {}
   if (SIM) import('./sim.js').then(m => { sim = m.makeSim(board, .01); });
   cal = null; frames = []; show('rest', '두 손을 기본 자리(ㅁㄴㅇㄹ ㅓㅏㅣ;)에 올리고 2초만 가만히 계세요.');
 }
@@ -192,7 +253,7 @@ function prompt() {
     if (connected) setTimeout(() => dispatchEvent(new KeyboardEvent('keydown', { code: r < .75 || r >= .9 ? k : HOME[j] })), 200);
   }, 500);
 }
-$('next').onclick = () => { if (step === 'place' && board) toRest(); };
+$('next').onclick = () => { if (step === 'place' && board && !switching) toRest(); };
 $('redo').onclick = () => toPlace(false);
 $('again').onclick = () => { $('end').hidden = true; toRest(); };
 $('home').onclick = () => { video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; step = 'start'; $('end').hidden = true; $('start').hidden = false; };
@@ -200,24 +261,33 @@ $('home').onclick = () => { video.srcObject?.getTracks().forEach(t => t.stop());
 /* ---------- 네 점 맞추기 ---------- */
 const where = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
 // 가장 가까운 점을 잡는다. 점은 손가락이 움직인 만큼만 따라오므로 손가락에 키가 가려지지 않는다. 끌지 않고 톡 치면 그 자리로 옮긴다.
-let from, base, moved, touches = 0;
+let from, base, moved, touches = 0, pinch = null;
+const fingers = new Map(), gap = () => { const [a, b] = [...fingers.values()]; return Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])); };
 canvas.onpointerdown = e => {
-  touches++;
-  if (step !== 'place' || drag >= 0) return;
+  touches++; fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (step !== 'place') return;
+  if (fingers.size === 2) { if (drag >= 0) points[drag] = base; drag = -1; pinch = [gap(), zoom]; placeMsg(); return; }
+  if (fingers.size > 2 || pinch) return;
   from = where(e); moved = false;
   drag = points.map((q, i) => [Math.hypot(q[0] - from[0], q[1] - from[1]), i]).sort((a, b) => a[0] - b[0])[0][1];
   base = points[drag];
   try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
 };
 canvas.onpointermove = e => {
+  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch && fingers.size === 2 && step === 'place') { scaleTo(pinch[1] * gap() / pinch[0]); return; }
   if (drag < 0 || step !== 'place') return;
   const p = where(e), dx = p[0] - from[0], dy = p[1] - from[1];
   if (!moved && Math.hypot(dx, dy) < 8 * W / canvas.getBoundingClientRect().width) return;
-  moved = true;
+  moved = placed = true;
   points[drag] = [Math.min(W, Math.max(0, base[0] + dx)), Math.min(H, Math.max(0, base[1] + dy))]; placeMsg();
 };
-canvas.onpointerup = () => { if (drag >= 0 && !moved && step === 'place') { points[drag] = from; placeMsg(); } drag = -1; };
-canvas.onpointercancel = () => { drag = -1; };
+canvas.onpointerup = canvas.onpointercancel = e => {
+  fingers.delete(e.pointerId);
+  if (pinch) { if (!fingers.size) { pinch = null; setLens(); } return; }
+  if (e.type === 'pointerup' && drag >= 0 && !moved && step === 'place') { points[drag] = from; placed = true; placeMsg(); }
+  drag = -1;
+};
 let fault = '';
 addEventListener('error', e => { fault = '오류: ' + e.message; });
 addEventListener('unhandledrejection', e => { fault = '오류: ' + (e.reason?.message || e.reason); });
@@ -231,7 +301,7 @@ function loop() {
   if (SIM ? sim : landmarker && video.readyState >= 2 && video.currentTime !== seenTime) {
     seenTime = video.currentTime;
     if (step !== 'place') {
-      hands = SIM ? sim.hands(now) : landmarker.detectForVideo(video, now).landmarks.map(h => h.map(p => front ? [(1 - p.x) * W, (1 - p.y) * H] : [p.x * W, p.y * H]));
+      hands = SIM ? sim.hands(now) : landmarker.detectForVideo(picture(), now).landmarks.map(h => h.map(p => front ? [(1 - p.x) * W, (1 - p.y) * H] : [p.x * W, p.y * H]));
       frames.push(makeFrame(now, hands, board, cal?.offset)); frames = frames.filter(f => f.t > now - 2200);
       fps = fps * .9 + 1000 / Math.max(1, now - lastFrame) * .1; lastFrame = now;
     }
