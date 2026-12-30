@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>타이핑 자세 코치 (시험판)</title>
+<style>
+* { box-sizing: border-box; margin: 0; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html, body { height: 100%; background: #101418; color: #f2f4f6; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; overflow: hidden; }
+#app { height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#stage { flex: 1; min-height: 0; min-width: 0; position: relative; background: #000; }
+#box { position: absolute; }
+#cam, #draw { position: absolute; inset: 0; width: 100%; height: 100%; }
+#draw { touch-action: none; }
+#status { position: absolute; left: 8px; top: 8px; font-size: 12px; background: #000a; padding: 3px 8px; border-radius: 6px; color: #c8d0d8; pointer-events: none; }
+#panel { flex: none; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+#msg { font-size: 17px; line-height: 1.45; }
+#play { display: flex; align-items: center; gap: 16px; }
+#target { font-size: 68px; font-weight: 700; line-height: 1; min-width: 84px; text-align: center; }
+#finger { font-size: 18px; } #last { font-size: 17px; margin-top: 4px; min-height: 1.4em; }
+#count { margin-left: auto; color: #9aa6b2; font-size: 15px; white-space: nowrap; }
+.ok { color: #6fdc8c; } .bad { color: #ff9d7a; } .dim { color: #a9b4bf; }
+.btns { display: flex; gap: 8px; flex-wrap: wrap; }
+button { font: inherit; font-size: 16px; color: #fff; background: #2b343d; border: 0; border-radius: 10px; padding: 12px 16px; min-height: 46px; }
+button.main { background: #2468d8; } button:disabled { opacity: .4; }
+label { display: flex; gap: 10px; align-items: center; font-size: 16px; padding: 6px 0; } input[type=checkbox] { width: 22px; height: 22px; flex: none; }
+.page { position: fixed; inset: 0; background: #101418; overflow: auto; padding: calc(24px + env(safe-area-inset-top)) 20px 32px; z-index: 5; }
+.page > div { max-width: 560px; margin: auto; display: flex; flex-direction: column; gap: 14px; line-height: 1.55; }
+h1 { font-size: 24px; } h2 { font-size: 18px; margin-top: 6px; } ol { padding-left: 22px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text-align: left; padding: 7px 4px; border-bottom: 1px solid #2b343d; }
+#big { font-size: 40px; font-weight: 700; }
+#keys { position: fixed; opacity: 0; width: 1px; height: 1px; font-size: 16px; border: 0; pointer-events: none; }
+@media (orientation: landscape) and (max-height: 560px) { #app { flex-direction: row; } #panel { width: 250px; justify-content: center; } #play { flex-wrap: wrap; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage"><div id="box"><video id="cam" playsinline muted autoplay></video><canvas id="draw"></canvas></div><div id="status"></div></div>
+  <div id="panel">
+    <div id="msg"></div>
+    <div id="play" hidden><div id="target"></div><div><div id="finger"></div><div id="last"></div></div><div id="count"></div></div>
+    <div class="btns"><button id="next" class="main"></button><button id="redo">키보드 위치 다시</button></div>
+  </div>
+</div>
+<input id="keys" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
+<div class="page" id="start"><div>
+  <h1>타이핑 자세 코치 <span class="dim">시험판</span></h1>
+  <p>카메라로 손가락을 보고, 기본 자리 8개 키(ㅁㄴㅇㄹ ㅓㅏㅣ;)를 맞는 손가락으로 치는지 확인합니다. <b>키보드는 연결하지 않아도 됩니다.</b></p>
+  <ol>
+    <li>휴대폰을 <b>가로로 눕혀</b> 움직이지 않게 거치하고, 키보드 전체와 두 손이 비스듬히 위에서 보이게 합니다.</li>
+    <li>밝은 곳에서, 화면에 나온 글자를 <b>하나씩 천천히</b> 칩니다.</li>
+  </ol>
+  <label><input type="checkbox" id="useSound" checked>타건 소리로 친 순간 잡기 (조용한 곳에서 권장)</label>
+  <label id="compareRow" hidden><input type="checkbox" id="useKeys">키보드를 이 기기에 연결했음: 카메라 판정이 맞는지 비교</label>
+  <p class="dim">영상과 소리는 이 기기 안에서만 처리하고 저장하거나 보내지 않습니다. 처음 한 번 손 인식 프로그램을 내려받습니다.</p>
+  <div class="btns"><button class="main" id="go">시작하기</button></div>
+  <p id="err" class="bad" role="alert"></p>
+</div></div>
+<div class="page" id="end" hidden><div>
+  <h1>결과</h1><div id="report"></div>
+  <div class="btns"><button class="main" id="again">다시 연습</button><button id="home">처음으로</button></div>
+</div></div>
+<script type="module">
+import { KEYS, HOME, FINGERS, ANCHORS, T, SETTLE, label, project, makeBoard, makeFrame, calibrate, judge, motionTap, grade, compare, makeDrill } from './logic.js';
+const $ = id => document.getElementById(id), video = $('cam'), canvas = $('draw'), g = canvas.getContext('2d');
+const SIM = new URLSearchParams(location.search).has('sim');
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+$('compareRow').hidden = !new URLSearchParams(location.search).has('compare'); // 개발 점검용, 평소에는 안 보인다
+const ROUNDS = 3, STORE = 'tadakcoach.points';
+
+let step = 'start', W = 1280, H = 720, points = [], drag = -1, board, cal, landmarker, sim;
+let frames = [], hands = [], drill = [], at = 0, results = [], events = [], truth = [], lastTap = -1e9, pendingTap = null;
+let audio, analyser, samples, floor = 0.002, sound = false, simMic, connected = false, fps = 0, lastFrame = 0, seenTime = -1, ending = false;
+
+/* ---------- 준비 ---------- */
+$('go').onclick = async () => {
+  $('go').disabled = true; $('err').textContent = ''; $('go').textContent = '준비 중…';
+  sound = $('useSound').checked; connected = $('useKeys').checked;
+  if (sound) { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } // 누른 직후에 켜야 아이폰에서 소리가 잡힌다
+  try {
+    if (SIM) { if (sound) hookAudio((simMic = audio.createMediaStreamDestination()).stream); }
+    else { await openCamera(); if (!landmarker) await loadHands(); }
+    navigator.wakeLock?.request('screen').catch(() => {});
+    $('start').hidden = true; setSize(); toPlace(true);
+  } catch (e) {
+    console.error(e);
+    video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null;
+    $('err').textContent = e.name === 'NotAllowedError' ? '카메라 권한이 꺼져 있어요. 브라우저 설정에서 카메라를 허용한 뒤 다시 눌러 주세요.'
+      : e.name === 'NotFoundError' ? '이 기기에서 카메라를 찾지 못했어요.'
+      : !navigator.mediaDevices ? '이 주소에서는 카메라를 쓸 수 없어요. https 주소로 열어 주세요.'
+      : '준비하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.';
+  }
+  $('go').disabled = false; $('go').textContent = '시작하기';
+};
+async function openCamera() {
+  video.srcObject?.getTracks().forEach(t => t.stop());
+  const v = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } };
+  let stream;
+  if (sound) try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  } catch (e) { sound = false; } // 마이크가 안 되면 움직임만으로 진행
+  stream ||= await navigator.mediaDevices.getUserMedia({ video: v });
+  video.srcObject = stream; await video.play();
+  if (sound) hookAudio(stream);
+}
+function hookAudio(stream) {
+  analyser = audio.createAnalyser(); analyser.fftSize = 2048; samples = new Float32Array(2048);
+  const high = audio.createBiquadFilter(); high.type = 'highpass'; high.frequency.value = 1000;
+  audio.createMediaStreamSource(new MediaStream(stream.getAudioTracks())).connect(high).connect(analyser);
+}
+async function loadHands() {
+  const { HandLandmarker, FilesetResolver } = await import(MP + '/vision_bundle.mjs');
+  const files = await FilesetResolver.forVisionTasks(MP + '/wasm');
+  const make = delegate => HandLandmarker.createFromOptions(files, { baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numHands: 2,
+    minHandDetectionConfidence: .4, minHandPresenceConfidence: .4, minTrackingConfidence: .4 });
+  const apple = /iPhone|iPad|Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+  landmarker = apple ? await make('CPU') : await make('GPU').catch(() => make('CPU'));
+  landmarker.detectForVideo(video, performance.now()); // 첫 인식은 느려서 미리 한 번 돌린다
+}
+function setSize() {
+  if (!SIM && video.videoWidth) { W = video.videoWidth; H = video.videoHeight; }
+  canvas.width = W; canvas.height = H; fit();
+}
+function fit() {
+  const s = $('stage').getBoundingClientRect(), k = Math.min(s.width / W, s.height / H);
+  Object.assign($('box').style, { width: W * k + 'px', height: H * k + 'px', left: (s.width - W * k) / 2 + 'px', top: (s.height - H * k) / 2 + 'px' });
+}
+new ResizeObserver(fit).observe($('stage'));
+video.addEventListener('resize', () => { // 휴대폰을 돌리면 화면 비율이 바뀌므로 위치부터 다시
+  if (video.videoWidth === W && video.videoHeight === H) return;
+  setSize(); if (step !== 'start') { $('end').hidden = true; toPlace(false); }
+});
+
+/* ---------- 단계 ---------- */
+function show(next, msg, btn) {
+  step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play';
+  $('next').hidden = !btn; $('next').textContent = btn || '';
+}
+function toPlace(restore) {
+  board = cal = null; points = [];
+  if (restore) try { const s = JSON.parse(localStorage.getItem(STORE)); if (s?.w === W && s.h === H && s.p.length === 4) points = s.p; } catch (e) {}
+  if (SIM) points = [[330, 230], [950, 230], [1040, 390], [300, 390]];
+  placeMsg();
+}
+function placeMsg() {
+  board = points.length === 4 ? makeBoard(points) : null;
+  if (points.length < 4) show('place', `키보드에서 손을 치우고, 화면 속 ${label(ANCHORS[points.length])} 키의 한가운데를 터치하세요. (${points.length + 1}/4)`);
+  else if (!board) show('place', '점 순서가 맞지 않아요. 점을 끌어 옮기거나 다시 찍어 주세요.');
+  else show('place', '노란 글자가 실제 키 위에 겹치는지 보고, 어긋나면 점을 끌어 맞추세요.', '맞아요, 다음');
+}
+function toRest() {
+  try { localStorage.setItem(STORE, JSON.stringify({ w: W, h: H, p: points })); } catch (e) {}
+  if (SIM) import('./sim.js').then(m => { sim = m.makeSim(board, .01); });
+  cal = null; frames = []; show('rest', '두 손을 기본 자리(ㅁㄴㅇㄹ ㅓㅏㅣ;)에 올리고 2초만 가만히 계세요.');
+}
+function toPlay() {
+  drill = makeDrill(ROUNDS); at = 0; results = []; events = []; truth = []; lastTap = performance.now(); pendingTap = null; ending = false;
+  $('last').textContent = ''; show('play', ''); prompt(); if (connected) $('keys').focus();
+}
+function prompt() {
+  const k = drill[at], i = HOME.indexOf(k);
+  $('target').textContent = label(k); $('finger').textContent = FINGERS[i]; $('count').textContent = `${at + 1} / ${drill.length}`;
+  if (SIM) setTimeout(() => {
+    if (step !== 'play') return;
+    const r = Math.random(), j = i % 4 === 3 ? i - 1 : i + 1, now = performance.now() + 200;
+    if (r < .75) sim.press(i, k, now); else if (r < .9) sim.press(j, HOME[j], now); else sim.press(j, k, now);
+    if (sound) { // 가짜 타건 소리
+      const b = audio.createBuffer(1, audio.sampleRate * .02, audio.sampleRate), d = b.getChannelData(0), s = audio.createBufferSource();
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() - .5) * .3;
+      s.buffer = b; s.connect(simMic); s.start(audio.currentTime + .2);
+    }
+    if (connected) setTimeout(() => dispatchEvent(new KeyboardEvent('keydown', { code: r < .75 || r >= .9 ? k : HOME[j] })), 200);
+  }, 500);
+}
+$('next').onclick = () => { if (step === 'place' && board) toRest(); };
+$('redo').onclick = () => toPlace(false);
+$('again').onclick = () => { $('end').hidden = true; toRest(); };
+$('home').onclick = () => { video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; step = 'start'; $('end').hidden = true; $('start').hidden = false; };
+
+/* ---------- 네 점 맞추기 ---------- */
+const where = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+canvas.onpointerdown = e => {
+  if (step !== 'place') return;
+  const p = where(e), reach = 32 * W / canvas.getBoundingClientRect().width;
+  drag = points.map((q, i) => [Math.hypot(q[0] - p[0], q[1] - p[1]), i]).filter(d => d[0] < reach).sort((a, b) => a[0] - b[0])[0]?.[1] ?? -1;
+  if (drag < 0 && points.length < 4) { points.push(p); drag = points.length - 1; }
+  if (drag >= 0) canvas.setPointerCapture(e.pointerId);
+  placeMsg();
+};
+canvas.onpointermove = e => { if (drag >= 0 && step === 'place') { points[drag] = where(e); placeMsg(); } };
+canvas.onpointerup = canvas.onpointercancel = () => { drag = -1; };
+
+/* ---------- 매 화면 ---------- */
+function loop() {
+  requestAnimationFrame(loop);
+  if (step === 'start' || step === 'end') return;
+  let now = performance.now();
+  if (sound) listen(now);
+  if (SIM ? sim : landmarker && video.readyState >= 2 && video.currentTime !== seenTime) {
+    seenTime = video.currentTime;
+    if (step !== 'place') {
+      hands = SIM ? sim.hands(now) : landmarker.detectForVideo(video, now).landmarks.map(h => h.map(p => [p.x * W, p.y * H]));
+      frames.push(makeFrame(now, hands, board, cal?.offset)); frames = frames.filter(f => f.t > now - 2200);
+      fps = fps * .9 + 1000 / Math.max(1, now - lastFrame) * .1; lastFrame = now;
+    }
+  }
+  if (step === 'rest') rest(now);
+  if (step === 'play') play(now);
+  paint();
+  $('status').textContent = [SIM && '가짜 손으로 시험 중', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, sound ? '소리+움직임' : '움직임만'].filter(Boolean).join(' · ');
+}
+function rest() {
+  if (!frames.length || frames[frames.length - 1].t - frames[0].t < 2000) return;
+  const c = calibrate(frames);
+  if (c.error) $('msg').textContent = c.error; else { cal = c; frames = []; toPlay(); }
+}
+function listen(now) {
+  analyser.getFloatTimeDomainData(samples);
+  let peak = 0, when = 0;
+  for (let i = 0; i < samples.length; i++) { const v = Math.abs(samples[i]); if (v > peak) { peak = v; when = i; } }
+  const hit = peak > Math.max(.008, floor * 5);
+  if (!hit) floor = floor * .97 + peak * .03;
+  const t = now - (samples.length - when) / audio.sampleRate * 1000;
+  if (hit && step === 'play' && pendingTap === null && t - lastTap > T.gap) pendingTap = t;
+}
+function play(now) {
+  if (!sound && pendingTap === null) pendingTap = motionTap(frames, now, lastTap, cal.threshold);
+  if (pendingTap === null || now < pendingTap + T.after + 40) return;
+  const r = judge(frames, pendingTap, cal.threshold, sound ? undefined : lastTap + SETTLE);
+  if (r) lastTap = pendingTap;
+  pendingTap = null;
+  if (!r) return; // 소리는 났지만 손가락이 안 움직였으면 무시
+  if (connected) { events.push(r); tell(r.sure ? `카메라가 본 키: ${label(r.key)} (${FINGERS[r.finger]})` : `확인 불가: ${r.why}`, 'dim'); return; }
+  const target = drill[at], kind = grade(r, target);
+  results.push({ target, kind, r });
+  tell({ ok: '좋아요', unsure: `확인 불가: ${r.why}`, finger: `손가락이 달라요: ${FINGERS[r.finger]}`, key: `${label(r.key)} 쪽을 친 것 같아요` }[kind], { ok: 'ok', unsure: 'dim' }[kind] || 'bad');
+  advance();
+}
+function tell(s, c) { $('last').textContent = s; $('last').className = c; }
+function advance() { if (++at < drill.length) prompt(); else finish(); }
+addEventListener('keydown', e => {
+  if (step !== 'play' || !connected || e.repeat || ending || !KEYS[e.code]) return;
+  e.preventDefault(); $('keys').value = '';
+  truth.push({ t: performance.now(), key: e.code });
+  if (at + 1 < drill.length) advance(); else { ending = true; setTimeout(() => { if (step === 'play') finish(); }, 800); }
+});
+
+/* ---------- 결과 ---------- */
+const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
+function finish() {
+  step = 'end'; $('keys').blur();
+  const row = (...c) => `<tr>${c.map(x => `<td>${x}</td>`).join('')}</tr>`;
+  if (connected) {
+    const c = compare(truth, events), sure = c.right + c.wrong;
+    $('report').innerHTML = `<p>카메라가 확신한 판정 중 실제 입력과 같은 비율</p><div id="big">${pct(c.right, sure)}</div><table>` +
+      row('실제로 친 횟수', c.total) + row('맞게 봄', c.right) + row('다른 키로 봄', c.wrong) + row('확인 불가', c.unsure) + row('못 알아챔', c.missed) + row('안 쳤는데 쳤다고 봄', c.extra) + '</table>' +
+      (c.misses.length ? `<h2>헷갈린 키</h2><p>${c.misses.map(([a, b]) => `${label(a)} → ${label(b)}`).join(', ')}</p>` : '') +
+      `<p class="dim">전체 중 맞게 본 비율은 ${pct(c.right, c.total)}입니다. 어느 손가락을 썼는지는 키보드로 알 수 없어 비교하지 않았습니다.</p>`;
+  } else {
+    const n = k => results.filter(r => r.kind === k).length, sure = results.length - n('unsure');
+    $('report').innerHTML = `<p>맞는 손가락으로 맞는 키를 친 비율 (추정)</p><div id="big">${pct(n('ok'), sure)}</div><table>` +
+      row('좋아요', n('ok')) + row('손가락이 다름', n('finger')) + row('다른 키', n('key')) + row('확인 불가 (비율에서 제외)', n('unsure')) + '</table><h2>손가락별</h2><table>' +
+      HOME.map((k, i) => { const m = results.filter(r => r.target === k), s = m.filter(r => r.kind !== 'unsure'); return row(label(k), FINGERS[i], `${s.filter(r => r.kind === 'ok').length} / ${s.length}`); }).join('') + '</table>';
+  }
+  if (SIM) $('report').insertAdjacentHTML('afterbegin', '<p class="bad">가짜 손으로 돌린 결과입니다. 실제 정확도가 아닙니다.</p>');
+  $('end').hidden = false;
+}
+
+/* ---------- 그리기 ---------- */
+function paint() {
+  g.clearRect(0, 0, W, H);
+  const u = W / canvas.getBoundingClientRect().width; // 화면 1px
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 2 * u;
+  const dot = (p, r, c) => { g.beginPath(); g.arc(p[0], p[1], r, 0, 7); g.fillStyle = c; g.fill(); };
+  const text = (s, p, size, c) => { g.font = `700 ${size}px sans-serif`; g.strokeStyle = '#000'; g.lineWidth = 3 * u; g.strokeText(s, ...p); g.fillStyle = c; g.fillText(s, ...p); };
+  if (board) for (const c in KEYS) {
+    const p = project(board.toImg, KEYS[c]), on = step === 'play' && c === drill[at];
+    if (on) { g.beginPath(); g.arc(p[0], p[1], board.pitch * .5, 0, 7); g.strokeStyle = '#ffd34d'; g.lineWidth = 4 * u; g.stroke(); }
+    if (step === 'place' || on || HOME.includes(c)) text(label(c), p, Math.max(11 * u, board.pitch * .42), HOME.includes(c) ? '#ffd34d' : '#ffffffb0');
+  }
+  if (step === 'place') points.forEach((p, i) => { g.beginPath(); g.arc(p[0], p[1], 16 * u, 0, 7); g.strokeStyle = '#4da3ff'; g.lineWidth = 3 * u; g.stroke(); if (!board) text(label(ANCHORS[i]), p, 14 * u, '#fff'); });
+  else hands.forEach(h => [8, 12, 16, 20].forEach(i => dot(h[i], 5 * u, '#5fe08a')));
+}
+loop();
+</script>
+</body>
+</html>
