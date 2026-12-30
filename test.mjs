@@ -1,6 +1,6 @@
 // 실행: node test.mjs [반복 횟수]
 import assert from 'node:assert/strict';
-import { makeBoard, makeFrame, calibrate, judge, motionTap, grade, compare, makeDrill, project, KEYS, HOME, SETTLE } from './logic.js';
+import { fitPoints, makeBoard, makeFrame, calibrate, judge, motionTap, grade, compare, makeDrill, project, KEYS, HOME, SETTLE } from './logic.js';
 import { makeSim } from './sim.js';
 const sum = { taps: 0, missed: 0, unsure: 0, extra: 0 };
 const views = {
@@ -43,6 +43,21 @@ for (let n = 0; n < (+process.argv[2] || 1); n++) for (const [name, pts] of Obje
   sum.taps += 24; sum.missed += r.missed; sum.unsure += r.unsure; sum.extra += r.extra;
   assert(r.right >= 18 && r.wrong === 0 && r.extra <= 1, JSON.stringify(r));
 }
+// 손끝만으로 키보드 위치 잡기: 위에서 찍은 화면을 여러 각도로 돌리고 조금 기울여도 맞아야 한다
+for (let n = 0; n < (+process.argv[2] || 1); n++) for (const deg of [0, 15, -20, 90, 180]) for (const tilt of [0, 0.06]) {
+  const a = deg * Math.PI / 180, spin = ([x, y]) => [640 + x * Math.cos(a) - y * Math.sin(a), 360 + x * Math.sin(a) + y * Math.cos(a)];
+  const real = makeBoard([[-270 * (1 - tilt), -60], [270 * (1 - tilt), -60], [315 * (1 + tilt), 60], [-225 * (1 + tilt), 60]].map(spin)), sim = makeSim(real);
+  const raw = (a, b) => { const o = []; for (let t = a; t <= b; t += 33) o.push({ t, hands: sim.hands(t).sort(() => Math.random() - .5) }); return o; };
+  const rest = raw(0, 1500), fit = fitPoints(rest);
+  assert(!fit.error, fit.error);
+  const board = makeBoard(fit.points), cal = calibrate(rest.map(f => makeFrame(f.t, f.hands, board)));
+  assert(!cal.error, cal.error);
+  let t = 5000;
+  const tap = (f, k) => { t += 2000; sim.press(f, k, t); return judge(raw(t - 400, t + 400).map(f => makeFrame(f.t, f.hands, board, cal.offset)), t, cal.threshold); };
+  HOME.forEach((k, i) => { const r = tap(i, k); if (r) assert.equal(grade(r, k), 'ok', `${deg}도 ${k}`); });
+  [[3, 'KeyD'], [5, 'KeyL'], [2, 'KeyE'], [4, 'KeyM']].forEach(([f, k]) => { const r = tap(f, k); assert(!r?.sure || (r.finger === f && r.key === k), `${deg}도 ${f}→${k} ${JSON.stringify(r)}`); });
+}
+assert(fitPoints(Array(20).fill({ t: 0, hands: [[]] })).error, '한 손이면 안내');
 assert.equal(makeBoard([[0, 0], [100, 100], [100, 0], [0, 100]]), null, '점 순서가 꼬이면 거부');
 assert.deepEqual(compare([{ t: 0, key: 'KeyA' }, { t: 1000, key: 'KeyS' }, { t: 2000, key: 'KeyD' }],
   [{ t: 50, sure: true, key: 'KeyA' }, { t: 1100, sure: true, key: 'KeyD' }, { t: 5000, sure: false }]),

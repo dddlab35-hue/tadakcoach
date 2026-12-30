@@ -94,6 +94,33 @@ function spread(points) {
 }
 const moves = (frames, a, b) => HOME.map((_, i) => spread(frames.filter(f => f.t >= a && f.t <= b && f.rel[i]).map(f => f.rel[i])));
 
+// 기본 자리에 올린 손끝 8개만으로 키보드의 위치·크기·기울기를 계산한다(점을 손으로 맞추지 않아도 되게).
+// raw: [{ t, hands }] 화면 픽셀 좌표. 반환: { points } 네 점(ANCHORS 순서) 또는 { error }
+export function fitPoints(raw) {
+  const both = raw.filter(f => f.hands.length === 2);
+  if (raw.length < 8 || both.length < raw.length * 0.9) return { error: '두 손이 모두 화면에 보이게 해 주세요' };
+  const mean = ps => [0, 1].map(a => ps.reduce((s, p) => s + p[a], 0) / ps.length);
+  const tips = both.map(({ hands }) => {
+    // 손목이 있는 쪽이 키보드 아래쪽. 그걸로 좌우를 정하므로 화면이 돌아가 있어도 된다.
+    const tip = hands.map(h => mean([8, 12, 16, 20].map(i => h[i]))), wrist = mean(hands.map(h => h[0])), c = mean(tip);
+    const down = [wrist[0] - c[0], wrist[1] - c[1]], along = p => p[0] * down[1] - p[1] * down[0];
+    const [l, r] = along(tip[0]) < along(tip[1]) ? hands : [hands[1], hands[0]];
+    return TIP.map((j, i) => (i < 4 ? l : r)[j]);
+  });
+  const w = HOME.map((_, i) => [0, 1].map(a => median(tips.map(t => t[i][a])))), z = HOME.map(c => KEYS[c]);
+  const wm = mean(w), zm = mean(z);
+  let re = 0, im = 0, n = 0; // 크기+회전만 있는 최소제곱 맞춤
+  z.forEach((p, i) => {
+    const x = p[0] - zm[0], y = p[1] - zm[1], u = w[i][0] - wm[0], v = w[i][1] - wm[1];
+    re += x * u + y * v; im += x * v - y * u; n += x * x + y * y;
+  });
+  re /= n; im /= n;
+  const at = ([x, y]) => [wm[0] + re * (x - zm[0]) - im * (y - zm[1]), wm[1] + im * (x - zm[0]) + re * (y - zm[1])];
+  const pitch = Math.hypot(re, im), off = Math.max(...z.map((p, i) => { const q = at(p); return Math.hypot(q[0] - w[i][0], q[1] - w[i][1]); })) / pitch;
+  if (!(pitch > 4) || off > 1) return { error: '손가락 8개를 ㅁㄴㅇㄹ ㅓㅏㅣ; 위에 하나씩 올려 주세요' };
+  return { points: ANCHORS.map(c => at(KEYS[c])) };
+}
+
 // 기본 자리에 가만히 올린 손으로 손가락별 위치 차이와 떨림을 잰다. frames는 offset 없이 만든 것.
 export function calibrate(frames) {
   if (frames.length < 8) return { error: '잠시만 그대로 계세요' };

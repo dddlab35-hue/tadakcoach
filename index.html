@@ -13,7 +13,7 @@ html, body { height: 100%; background: #101418; color: #f2f4f6; font-family: -ap
 #stage { flex: 1; min-height: 0; min-width: 0; position: relative; background: #000; }
 #box { position: absolute; overflow: hidden; }
 #cam, #draw { position: absolute; inset: 0; width: 100%; height: 100%; }
-#draw { touch-action: none; }
+#stage, #draw { touch-action: none; user-select: none; -webkit-user-select: none; }
 #status { position: absolute; left: 8px; top: 8px; font-size: 12px; background: #000a; padding: 3px 8px; border-radius: 6px; color: #c8d0d8; pointer-events: none; }
 #panel { flex: none; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
 #msg { font-size: 17px; line-height: 1.45; }
@@ -42,7 +42,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
     <div id="msg"></div>
     <div id="play" hidden><div id="target"></div><div><div id="finger"></div><div id="last"></div></div><div id="count"></div></div>
     <div id="zoom" role="group" aria-label="확대 축소"><button id="zoomOut" aria-label="축소">－</button><span id="zoomText" aria-live="polite">1.0배</span><button id="zoomIn" aria-label="확대">＋</button></div>
-    <div class="btns"><button id="next" class="main"></button><button id="redo">키보드 위치 다시</button></div>
+    <div class="btns"><button id="next" class="main"></button><button id="redo"></button></div>
   </div>
 </div>
 <input id="keys" inputmode="none" autocomplete="off" aria-hidden="true" tabindex="-1">
@@ -54,7 +54,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
   </div>
   <ol>
     <li id="how"></li>
-    <li>휴대폰 화면의 두 손가락으로 확대·축소해 키보드를 화면에 채우고, 파란 점 4개를 끌어 위치를 맞춥니다.</li>
+    <li>휴대폰 화면의 기본 자리에 두 손을 올리고 2초 기다리면 키보드 위치를 스스로 잡습니다. 필요하면 화면을 두 손가락으로 확대·축소하세요.</li>
     <li>밝은 곳에서, 화면에 나온 글자를 <b>하나씩 천천히</b> 칩니다.</li>
   </ol>
   <label><input type="checkbox" id="useSound" checked>타건 소리로 친 순간 잡기 (조용한 곳에서 권장)</label>
@@ -68,7 +68,7 @@ table { border-collapse: collapse; width: 100%; font-size: 15px; } td, th { text
   <div class="btns"><button class="main" id="again">다시 연습</button><button id="home">처음으로</button></div>
 </div></div>
 <script type="module">
-import { KEYS, HOME, FINGERS, ANCHORS, T, SETTLE, label, project, makeBoard, makeFrame, calibrate, judge, motionTap, grade, compare, makeDrill } from './logic.js';
+import { fitPoints, KEYS, HOME, FINGERS, ANCHORS, T, SETTLE, label, project, makeBoard, makeFrame, calibrate, judge, motionTap, grade, compare, makeDrill } from './logic.js';
 const $ = id => document.getElementById(id), video = $('cam'), canvas = $('draw'), g = canvas.getContext('2d');
 const SIM = new URLSearchParams(location.search).has('sim');
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
@@ -102,7 +102,7 @@ $('go').onclick = async () => {
     if (SIM) { if (sound) hookAudio((simMic = audio.createMediaStreamDestination()).stream); }
     else { await openCamera(); if (!landmarker) await loadHands(); }
     navigator.wakeLock?.request('screen').catch(() => {});
-    $('start').hidden = true; setSize(); zoom = 1; toPlace(true);
+    $('start').hidden = true; setSize(); zoom = 1; loadZoom(); toAuto();
   } catch (e) {
     console.error(e);
     video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null;
@@ -132,17 +132,35 @@ function hookAudio(stream) {
 }
 
 /* ---------- 확대·축소 ---------- */
-// zoom은 기본 렌즈를 1배로 본 배율. 1배보다 넓게는 광각 렌즈로 바꾸고(lens = 그 렌즈의 배율), 나머지는 가운데를 잘라 키운다.
+// zoom은 기본 렌즈를 1배로 본 배율. 휴대폰이 허용하면 카메라 줌(hw)을 직접 조절하고, 1배보다 넓게는 광각 렌즈로 바꾼다(lens = 그 렌즈의 배율).
+// 카메라가 못 하는 만큼만 영상 가운데를 잘라 키운다(digital).
 const MAX_ZOOM = 5;
 let zoom = 1, lens = 1, wide = null, switching = false, mainId, placed = false; // placed: 점을 한 번이라도 맞췄는지
 const crop = document.createElement('canvas');
-const digital = () => Math.max(1, zoom / lens);
+let hw = null, hwBusy = false; // hw: { min, max, unit, now } 1배 = unit
+const digital = () => Math.max(1, zoom / lens / (hw ? hw.now : 1));
+const minZoom = () => Math.min(1, hw ? hw.min : 1, wide ? wide.base : 1);
+function readHw() {
+  const track = video.srcObject?.getVideoTracks()[0], z = track?.getCapabilities?.().zoom;
+  hw = null;
+  if (!z || !(z.max > z.min) || !(z.min > 0)) return;
+  const unit = z.min >= 20 ? 100 : 1; // 100을 1배로 쓰는 기기도 있다
+  hw = { min: z.min / unit, max: z.max / unit, unit, now: (track.getSettings().zoom || unit) / unit };
+}
+async function setHw() {
+  if (!hw || hwBusy || switching) return;
+  const track = video.srcObject.getVideoTracks()[0], want = Math.min(hw.max, Math.max(hw.min, zoom / lens));
+  if (Math.abs(want - hw.now) < .01) return;
+  hwBusy = true;
+  try { await track.applyConstraints({ advanced: [{ zoom: want * hw.unit }] }); if (hw) hw.now = want; }
+  catch (e) { console.warn(e); hw = null; } // 안 되면 화면 확대로 대신한다
+  hwBusy = false; raw = []; view(); setHw();
+}
 async function findWide() {
-  wide = null; lens = 1;
+  wide = null; lens = 1; readHw();
   if (front) return;
-  const track = video.srcObject.getVideoTracks()[0], z = track.getCapabilities?.().zoom;
-  mainId = track.getSettings().deviceId;
-  if (z && z.min > 0 && z.min < .95) { wide = { base: z.min }; return; }
+  mainId = video.srcObject.getVideoTracks()[0].getSettings().deviceId;
+  if (hw && hw.min < .95) return; // 카메라 줌만으로 넓게 볼 수 있다
   const list = await navigator.mediaDevices.enumerateDevices().catch(() => []);
   const d = list.find(d => d.kind === 'videoinput' && d.deviceId !== mainId && /ultra ?wide|초광각|울트라/i.test(d.label) && !/front|전면/i.test(d.label));
   if (d) wide = { base: .5, id: d.deviceId };
@@ -153,34 +171,34 @@ async function setLens() {
   switching = true;
   const stream = video.srcObject, old = stream.getVideoTracks()[0];
   try {
-    if (wide.id) {
-      old.stop(); // 아이폰은 카메라를 한 번에 하나만 쓸 수 있다
-      const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: want === 1 ? mainId : wide.id }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
-      video.srcObject = new MediaStream([...s.getVideoTracks(), ...stream.getAudioTracks()]); await video.play();
-    } else await old.applyConstraints({ advanced: [{ zoom: want }] });
-    lens = want;
+    old.stop(); // 아이폰은 카메라를 한 번에 하나만 쓸 수 있다
+    const s = await navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: want === 1 ? mainId : wide.id }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 60 } } });
+    video.srcObject = new MediaStream([...s.getVideoTracks(), ...stream.getAudioTracks()]); await video.play();
+    lens = want; readHw();
   } catch (e) {
     console.warn(e); const id = wide.id; wide = null; lens = 1; scaleTo(1);
     if (id) { // 멈춘 기본 카메라를 다시 켠다
       const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } }).catch(() => null);
-      if (s) { video.srcObject = new MediaStream([...s.getVideoTracks(), ...stream.getAudioTracks()]); await video.play(); }
+      if (s) { video.srcObject = new MediaStream([...s.getVideoTracks(), ...stream.getAudioTracks()]); await video.play(); readHw(); }
       else fault = '카메라가 꺼졌어요. 새로고침해 주세요';
     }
   }
-  switching = false; view(); setLens(); // 바꾸는 사이 배율이 또 바뀌었을 수 있다
+  switching = false; view(); setLens(); setHw(); // 바꾸는 사이 배율이 또 바뀌었을 수 있다
 }
 function view() {
   video.style.transform = (front ? 'rotate(180deg) ' : '') + `scale(${digital()})`;
   $('zoomText').textContent = zoom.toFixed(1) + '배';
-  $('zoomOut').disabled = zoom <= (wide ? wide.base : 1) + .01; $('zoomIn').disabled = zoom >= MAX_ZOOM - .01;
+  $('zoomOut').disabled = zoom <= minZoom() + .01; $('zoomIn').disabled = zoom >= MAX_ZOOM - .01;
 }
 function scaleTo(z) { // 점도 화면과 함께 움직여 맞춰 둔 키를 따라가게 한다
-  const next = Math.min(MAX_ZOOM, Math.max(wide ? wide.base : 1, z)), k = next / zoom;
-  zoom = next; if (placed) points = points.map(p => [W / 2 + (p[0] - W / 2) * k, H / 2 + (p[1] - H / 2) * k]);
-  view(); if (step === 'place') placeMsg();
+  const next = Math.min(MAX_ZOOM, Math.max(minZoom(), z)), k = next / zoom;
+  zoom = next; raw = []; if (placed) points = points.map(p => [W / 2 + (p[0] - W / 2) * k, H / 2 + (p[1] - H / 2) * k]);
+  view(); setHw(); if (step === 'place') placeMsg();
 }
-$('zoomIn').onclick = () => { scaleTo(zoom * 1.2); setLens(); };
-$('zoomOut').onclick = () => { scaleTo(zoom / 1.2 < 1 && zoom > 1.01 ? 1 : zoom / 1.2); setLens(); };
+// 위치를 잡은 뒤에 배율을 바꾸면 자리가 달라지므로 다시 잡는다
+const readjust = () => { if (!adjusting()) toAuto(); };
+$('zoomIn').onclick = () => { readjust(); scaleTo(zoom * 1.2); setLens(); };
+$('zoomOut').onclick = () => { readjust(); scaleTo(zoom / 1.2 < 1 && zoom > 1.01 ? 1 : zoom / 1.2); setLens(); };
 function picture() { // 손 인식에는 화면에 보이는 부분만 넘긴다. 손이 크게 잡혀 더 잘 찾는다.
   const d = digital(); if (d < 1.01) return video;
   const w = Math.round(W / d), h = Math.round(H / d);
@@ -208,25 +226,47 @@ function fit() {
 new ResizeObserver(fit).observe($('stage'));
 video.addEventListener('resize', () => { // 휴대폰을 돌리면 화면 비율이 바뀌므로 위치부터 다시
   if (video.videoWidth === W && video.videoHeight === H) return;
-  setSize(); if (step !== 'start') { $('end').hidden = true; toPlace(true); }
+  setSize(); if (step !== 'start') { $('end').hidden = true; toAuto(); }
 });
 
 /* ---------- 단계 ---------- */
 function show(next, msg, btn) {
-  step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play'; $('zoom').hidden = next !== 'place';
+  step = next; $('msg').textContent = msg; $('msg').hidden = !msg; $('play').hidden = next !== 'play'; $('redo').textContent = next === 'auto' ? '점으로 직접 맞추기' : next === 'place' ? '자동으로 맞추기' : '위치 다시 맞추기';
   $('next').hidden = !btn; $('next').textContent = btn || '';
+}
+// 평소 흐름: 기본 자리에 두 손을 올리면 손끝으로 키보드 위치를 스스로 잡는다
+let raw = [];
+const adjusting = () => step === 'place' || step === 'auto';
+function loadZoom() { try { zoom = Math.min(MAX_ZOOM, Math.max(minZoom(), +localStorage.getItem(STORE + front + '.zoom') || 1)); } catch (e) {} }
+function toAuto() {
+  board = cal = null; points = []; placed = false; raw = []; hands = [];
+  if (SIM) import('./sim.js').then(m => { sim = m.makeSim(makeBoard([[330, 280], [950, 280], [1002, 420], [382, 420]]), .01); });
+  show('auto', '키보드에 두 손을 올리세요. 검지를 볼록한 돌기가 있는 ㄹ과 ㅓ에 두고, 나머지 손가락도 ㅁㄴㅇ, ㅏㅣ; 위에 올린 채 2초만 가만히 계세요.');
+  view(); setLens(); setHw();
+}
+function auto(now) {
+  if (switching || hwBusy || !raw.length) return;
+  raw = raw.filter(f => f.t > now - 1700);
+  if (now - raw[0].t < 1500) return;
+  const fit = fitPoints(raw), b = fit.points && makeBoard(fit.points);
+  const c = b ? calibrate(raw.map(f => makeFrame(f.t, f.hands, b))) : { error: fit.error };
+  if (c.error) { $('msg').textContent = c.error; return; }
+  points = fit.points; board = b; cal = c; placed = true; frames = [];
+  try { localStorage.setItem(STORE + front + '.zoom', zoom); localStorage.setItem(STORE + front, JSON.stringify({ w: W, h: H, p: points, z: zoom })); } catch (e) {}
+  show('found', '키보드 위치를 잡았어요. 손은 그대로 두세요. 곧 시작합니다.');
+  setTimeout(() => { if (step === 'found') toPlay(); }, 1500);
 }
 function toPlace(restore) {
   board = cal = null; points = [];
-  if (restore) try { const s = JSON.parse(localStorage.getItem(STORE + front)); if (s?.w === W && s.h === H && s.p.length === 4) { points = s.p; zoom = Math.min(MAX_ZOOM, Math.max(wide ? wide.base : 1, s.z || 1)); if (zoom !== (s.z || 1)) points = []; } } catch (e) {}
+  if (restore) try { const s = JSON.parse(localStorage.getItem(STORE + front)); if (s?.w === W && s.h === H && s.p.length === 4) { points = s.p; zoom = Math.min(MAX_ZOOM, Math.max(minZoom(), s.z || 1)); if (zoom !== (s.z || 1)) points = []; } } catch (e) {}
   placed = points.length === 4;
   if (!placed) points = (front ? [[.2, .36], [.8, .36], [.76, .6], [.24, .6]] : [[.24, .36], [.76, .36], [.8, .62], [.2, .62]]).map(p => [p[0] * W, p[1] * H]);
   if (SIM) points = [[330, 230], [950, 230], [1040, 390], [300, 390]];
-  view(); placeMsg(); setLens();
+  view(); placeMsg(); setLens(); setHw();
 }
 function placeMsg() {
   board = makeBoard(points);
-  if (board) show('place', '휴대폰 화면의 파란 점 4개를 손가락으로 끌어, 영상 속 키보드의 같은 글자 키 위에 올려 주세요. 노란 글자가 키와 겹치면 됩니다.', '맞췄어요, 다음');
+  if (board) show('place', '화면을 끌면 글자판이 통째로 움직입니다. 자리를 대강 맞춘 뒤, 크기와 기울기는 모서리의 파란 점을 끌어 맞추세요.', '맞췄어요, 다음');
   else show('place', '파란 점의 자리가 서로 엇갈렸어요. ㅂ은 왼쪽 위, ㅔ는 오른쪽 위, ㅋ은 왼쪽 아래, /는 오른쪽 아래로 옮겨 주세요.');
 }
 function toRest() {
@@ -254,40 +294,44 @@ function prompt() {
   }, 500);
 }
 $('next').onclick = () => { if (step === 'place' && board && !switching) toRest(); };
-$('redo').onclick = () => toPlace(false);
+$('redo').onclick = () => step === 'auto' ? toPlace(true) : toAuto();
 $('again').onclick = () => { $('end').hidden = true; toRest(); };
 $('home').onclick = () => { video.srcObject?.getTracks().forEach(t => t.stop()); video.srcObject = null; step = 'start'; $('end').hidden = true; $('start').hidden = false; };
 
 /* ---------- 네 점 맞추기 ---------- */
 const where = e => { const r = canvas.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
-// 가장 가까운 점을 잡는다. 점은 손가락이 움직인 만큼만 따라오므로 손가락에 키가 가려지지 않는다. 끌지 않고 톡 치면 그 자리로 옮긴다.
-let from, base, moved, touches = 0, pinch = null;
+// 점 가까이를 끌면 그 점만, 다른 곳을 끌면 글자판 전체가 움직인다. 손가락이 움직인 만큼만 따라오므로 키가 가려지지 않는다.
+const ALL = 4, stage = $('stage');
+let from, base, touches = 0, pinch = null;
 const fingers = new Map(), gap = () => { const [a, b] = [...fingers.values()]; return Math.max(20, Math.hypot(a[0] - b[0], a[1] - b[1])); };
-canvas.onpointerdown = e => {
+stage.onpointerdown = e => {
   touches++; fingers.set(e.pointerId, [e.clientX, e.clientY]);
-  if (step !== 'place') return;
-  if (fingers.size === 2) { if (drag >= 0) points[drag] = base; drag = -1; pinch = [gap(), zoom]; placeMsg(); return; }
-  if (fingers.size > 2 || pinch) return;
-  from = where(e); moved = false;
-  drag = points.map((q, i) => [Math.hypot(q[0] - from[0], q[1] - from[1]), i]).sort((a, b) => a[0] - b[0])[0][1];
-  base = points[drag];
-  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+  if (step === 'start' || step === 'end') return;
+  if (fingers.size === 2) {
+    if (drag >= 0) points = base; // 첫 손가락이 살짝 끈 것은 되돌린다
+    drag = -1; readjust(); pinch = [gap(), zoom]; if (step === 'place') placeMsg(); return;
+  }
+  if (fingers.size > 2 || pinch || step !== 'place') return;
+  from = where(e); base = points.slice();
+  const near = points.map((q, i) => [Math.hypot(q[0] - from[0], q[1] - from[1]), i]).sort((a, b) => a[0] - b[0])[0];
+  drag = near[0] < 34 * W / canvas.getBoundingClientRect().width ? near[1] : ALL;
 };
-canvas.onpointermove = e => {
-  if (fingers.has(e.pointerId)) fingers.set(e.pointerId, [e.clientX, e.clientY]);
-  if (pinch && fingers.size === 2 && step === 'place') { scaleTo(pinch[1] * gap() / pinch[0]); return; }
+stage.onpointermove = e => {
+  if (!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch) { if (fingers.size === 2) scaleTo(pinch[1] * gap() / pinch[0]); return; }
   if (drag < 0 || step !== 'place') return;
   const p = where(e), dx = p[0] - from[0], dy = p[1] - from[1];
-  if (!moved && Math.hypot(dx, dy) < 8 * W / canvas.getBoundingClientRect().width) return;
-  moved = placed = true;
-  points[drag] = [Math.min(W, Math.max(0, base[0] + dx)), Math.min(H, Math.max(0, base[1] + dy))]; placeMsg();
+  points = base.map((q, i) => drag === ALL || drag === i ? [q[0] + dx, q[1] + dy] : q);
+  placed = true; placeMsg();
 };
-canvas.onpointerup = canvas.onpointercancel = e => {
+stage.onpointerup = stage.onpointercancel = e => {
   fingers.delete(e.pointerId);
-  if (pinch) { if (!fingers.size) { pinch = null; setLens(); } return; }
-  if (e.type === 'pointerup' && drag >= 0 && !moved && step === 'place') { points[drag] = from; placed = true; placeMsg(); }
+  if (pinch) { if (!fingers.size) { pinch = null; setLens(); setHw(); } return; }
   drag = -1;
 };
+addEventListener('gesturestart', e => e.preventDefault()); // 아이폰에서 웹페이지 자체가 확대되지 않게
 let fault = '';
 addEventListener('error', e => { fault = '오류: ' + e.message; });
 addEventListener('unhandledrejection', e => { fault = '오류: ' + (e.reason?.message || e.reason); });
@@ -302,14 +346,17 @@ function loop() {
     seenTime = video.currentTime;
     if (step !== 'place') {
       hands = SIM ? sim.hands(now) : landmarker.detectForVideo(picture(), now).landmarks.map(h => h.map(p => front ? [(1 - p.x) * W, (1 - p.y) * H] : [p.x * W, p.y * H]));
-      frames.push(makeFrame(now, hands, board, cal?.offset)); frames = frames.filter(f => f.t > now - 2200);
+      if (step === 'auto') raw.push({ t: now, hands });
+      else frames.push(makeFrame(now, hands, board, cal?.offset));
+      frames = frames.filter(f => f.t > now - 2200);
       fps = fps * .9 + 1000 / Math.max(1, now - lastFrame) * .1; lastFrame = now;
     }
   }
+  if (step === 'auto') auto(now);
   if (step === 'rest') rest(now);
   if (step === 'play') play(now);
   paint();
-  $('status').textContent = [SIM && '가짜 손으로 시험 중', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, step === 'place' ? `터치 ${touches}회` : sound ? '소리+움직임' : '움직임만', fault].filter(Boolean).join(' · ');
+  $('status').textContent = [SIM && '가짜 손으로 시험 중', step !== 'place' && `초당 ${Math.round(fps)}장`, step !== 'place' && `손 ${hands.length}개`, step === 'place' ? `터치 ${touches}회` : sound ? '소리+움직임' : '움직임만', !SIM && (hw ? `카메라 줌 ${(lens * hw.now).toFixed(1)}` : '카메라 줌 없음'), fault].filter(Boolean).join(' · ');
 }
 function rest() {
   if (!frames.length || frames[frames.length - 1].t - frames[0].t < 2000) return;
@@ -381,7 +428,7 @@ function paint() {
     if (step === 'place' || on || HOME.includes(c)) text(label(c), p, Math.max(11 * u, board.pitch * .42), HOME.includes(c) ? '#ffd34d' : '#ffffffb0');
   }
   if (step === 'place') points.forEach((p, i) => {
-    g.beginPath(); g.arc(p[0], p[1], 17 * u, 0, 7); g.fillStyle = i === drag ? '#4da3ff33' : '#4da3ff66'; g.fill(); g.strokeStyle = '#4da3ff'; g.lineWidth = 3 * u; g.stroke();
+    g.beginPath(); g.arc(p[0], p[1], 17 * u, 0, 7); g.fillStyle = i === drag || drag === ALL ? '#4da3ff33' : '#4da3ff66'; g.fill(); g.strokeStyle = '#4da3ff'; g.lineWidth = 3 * u; g.stroke();
     text(label(ANCHORS[i]), [p[0], p[1] + (i < 2 ? -30 : 30) * u], 20 * u, '#8cc4ff');
   });
   else hands.forEach(h => [8, 12, 16, 20].forEach(i => dot(h[i], 5 * u, '#5fe08a')));
